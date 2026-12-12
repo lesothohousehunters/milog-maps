@@ -31,7 +31,9 @@ THRESHOLD_M = 1800
 Z = 10
 WEST, SOUTH, EAST, NORTH = 26.95, -30.75, 29.55, -28.50
 TILE_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
-CLOSE_KM = 5.0   # fill valleys narrower than ~10 km inside the mountains
+CLOSE_KM = 1.5   # smooth small notches along the 1,800 m line
+SENQU_CLOSE_KM = 6.0  # the Senqu (Orange) valley inside the southern mountains is filled
+SENQU_AREA = dict(lat_max=-29.95, lng_min=27.78)  # only there (keeps Quthing town lowlands)
 OPEN_KM = 2.0    # drop isolated hills in the lowlands
 BORDER_BUFFER_DEG = 0.01  # ~1 km, so border passes are not cut off
 
@@ -102,8 +104,13 @@ def main():
 
     # morphological closing then opening, done with distance transforms (fast)
     r_close, r_open = CLOSE_KM / px_km, OPEN_KM / px_km
-    grown = ndimage.distance_transform_edt(~high) <= r_close
-    closed = ndimage.distance_transform_edt(grown) > r_close
+    def closing(m, r):
+        grown = ndimage.distance_transform_edt(~m) <= r
+        return ndimage.distance_transform_edt(grown) > r
+    rows = np.array([to_ll(r, 0)[0] for r in range(H)])[:, None]
+    cols = np.array([to_ll(0, c)[1] for c in range(W)])[None, :]
+    senqu = (rows <= SENQU_AREA['lat_max']) & (cols >= SENQU_AREA['lng_min'])
+    closed = np.where(senqu, closing(high, SENQU_CLOSE_KM / px_km), closing(high, r_close))
     shrunk = ndimage.distance_transform_edt(closed) > r_open
     opened = ndimage.distance_transform_edt(~shrunk) <= r_open
     region = opened & inside
@@ -141,7 +148,9 @@ def main():
              'Teyateyaneng': (-29.15, 27.75), 'Roma': (-29.45, 27.72), 'Mafeteng': (-29.82, 27.24),
              "Mohale's Hoek": (-30.15, 27.48), 'Quthing': (-30.40, 27.70), 'Semonkong': (-29.85, 28.05),
              'Thaba-Tseka': (-29.52, 28.61), 'Mokhotlong': (-29.29, 29.07), "Qacha's Nek": (-30.12, 28.69),
-             'Katse': (-29.34, 28.51), 'Oxbow': (-28.76, 28.62), 'Mohale dam': (-29.45, 28.10)}
+             'Katse': (-29.34, 28.51), 'Oxbow': (-28.76, 28.62), 'Mohale dam': (-29.45, 28.10),
+             'Pitseng': (-29.01, 28.26), 'Nazareth': (-29.42, 27.83), 'Mount Moorosi': (-30.27, 27.87),
+             'Ramabanta': (-29.68, 27.78), 'Morija': (-29.63, 27.52), 'Hlotse bridge': (-28.88, 28.06)}
     from matplotlib.path import Path as MPath
     path = MPath([(lng, lat) for lat, lng in pts])
     report = {}

@@ -31,7 +31,7 @@ THRESHOLD_M = 1800
 Z = 10
 WEST, SOUTH, EAST, NORTH = 26.95, -30.75, 29.55, -28.50
 TILE_URL = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'
-CLOSE_KM = 1.5   # smooth small notches along the 1,800 m line
+CLOSE_KM = 0.0   # no valley filling outside the Senqu valley (keeps Roma, Butha-Buthe lowlands)
 SENQU_CLOSE_KM = 6.0  # the Senqu (Orange) valley inside the southern mountains is filled
 SENQU_AREA = dict(lat_max=-29.95, lng_min=27.78)  # only there (keeps Quthing town lowlands)
 OPEN_KM = 2.0    # drop isolated hills in the lowlands
@@ -110,7 +110,7 @@ def main():
     rows = np.array([to_ll(r, 0)[0] for r in range(H)])[:, None]
     cols = np.array([to_ll(0, c)[1] for c in range(W)])[None, :]
     senqu = (rows <= SENQU_AREA['lat_max']) & (cols >= SENQU_AREA['lng_min'])
-    closed = np.where(senqu, closing(high, SENQU_CLOSE_KM / px_km), closing(high, r_close))
+    closed = np.where(senqu, closing(high, SENQU_CLOSE_KM / px_km), (closing(high, r_close) if r_close > 0 else high))
     shrunk = ndimage.distance_transform_edt(closed) > r_open
     opened = ndimage.distance_transform_edt(~shrunk) <= r_open
     region = opened & inside
@@ -126,9 +126,9 @@ def main():
     poly = poly.intersection(border)
     if isinstance(poly, MultiPolygon):
         poly = max(poly.geoms, key=lambda g: g.area)
-    tol = 0.004
+    tol = 0.002
     simple = poly.simplify(tol, preserve_topology=True)
-    while len(simple.exterior.coords) > 121:
+    while len(simple.exterior.coords) > 241:
         tol *= 1.25
         simple = poly.simplify(tol, preserve_topology=True)
     pts = [[round(lat, 5), round(lng, 5)] for lng, lat in list(simple.exterior.coords)[:-1]]

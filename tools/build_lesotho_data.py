@@ -66,23 +66,63 @@ class Collector(osmium.SimpleHandler):
         self.places = []          # [name, type, lat, lng]
 
     def _place(self, tags):
+        """Every named place worth searching for: towns, villages, services,
+        businesses, schools, churches, clinics, landmarks, dams, peaks..."""
         name = tags.get('name:en') or tags.get('name')
         if not name:
             return None, None
-        if tags.get('place') in PLACE_TYPES:
-            return name, tags['place']
-        if tags.get('amenity') in AMENITY_TYPES:
-            return name, AMENITY_TYPES[tags['amenity']]
-        if tags.get('tourism') in TOURISM_TYPES:
-            return name, TOURISM_TYPES[tags['tourism']]
-        if tags.get('shop') in ('supermarket', 'mall'):
+        v = tags.get('place')
+        if v:
+            return name, v
+        for key, table in (('amenity', AMENITY_TYPES), ('tourism', TOURISM_TYPES)):
+            v = tags.get(key)
+            if v:
+                return name, table.get(v, v.replace('_', ' '))
+        if tags.get('healthcare'):
+            return name, 'clinic'
+        if tags.get('shop'):
             return name, 'shop'
+        if tags.get('office'):
+            return name, 'office'
+        if tags.get('craft'):
+            return name, 'business'
+        if tags.get('leisure'):
+            return name, tags['leisure'].replace('_', ' ')
+        if tags.get('historic'):
+            return name, 'historic site'
+        if tags.get('natural') in ('peak', 'water', 'waterfall', 'cave_entrance', 'spring', 'ridge', 'valley', 'saddle', 'cliff'):
+            return name, tags['natural']
+        if tags.get('waterway') in ('dam', 'waterfall', 'weir'):
+            return name, tags['waterway']
+        if tags.get('aeroway') in ('aerodrome', 'airstrip', 'helipad'):
+            return name, 'airstrip'
+        if tags.get('barrier') == 'border_control':
+            return name, 'border post'
+        if tags.get('highway') == 'bus_stop' or tags.get('public_transport') in ('station', 'stop_position', 'platform'):
+            return name, 'bus stop'
+        if tags.get('railway') in ('station', 'halt'):
+            return name, 'station'
+        if tags.get('mountain_pass') == 'yes':
+            return name, 'mountain pass'
+        if tags.get('landuse') or tags.get('building'):
+            return name, 'area' if tags.get('landuse') else 'building'
         return None, None
+
+    @staticmethod
+    def _aliases(tags, name):
+        al = []
+        for k in ('name', 'name:st', 'name:en', 'alt_name', 'old_name', 'short_name', 'official_name', 'loc_name'):
+            for x in (tags.get(k) or '').split(';'):
+                x = x.strip()
+                if x and x != name and x not in al:
+                    al.append(x)
+        return ';'.join(al)
 
     def node(self, n):
         name, typ = self._place(n.tags)
         if name and n.location.valid():
-            self.places.append([name, typ, round(n.location.lat, 6), round(n.location.lon, 6)])
+            self.places.append([name, typ, round(n.location.lat, 6), round(n.location.lon, 6),
+                                self._aliases(n.tags, name)])
 
     def way(self, w):
         tags = w.tags
@@ -91,7 +131,7 @@ class Collector(osmium.SimpleHandler):
             pts = [(nd.location.lat, nd.location.lon) for nd in w.nodes if nd.location.valid()]
             if pts:
                 self.places.append([name, typ, round(sum(p[0] for p in pts) / len(pts), 6),
-                                    round(sum(p[1] for p in pts) / len(pts), 6)])
+                                    round(sum(p[1] for p in pts) / len(pts), 6), self._aliases(tags, name)])
         hw = tags.get('highway')
         if hw not in CLASSES:
             return
@@ -101,6 +141,11 @@ class Collector(osmium.SimpleHandler):
             return
         cls = CLASSES[hw]
         rname = tags.get('name') or tags.get('ref')
+        if rname and len(w.nodes) > 1:
+            mid = w.nodes[len(w.nodes) // 2]
+            if mid.location.valid():
+                self.places.append([rname, 'road', round(mid.location.lat, 6), round(mid.location.lon, 6),
+                                    self._aliases(tags, rname)])
         oneway = tags.get('oneway')
         forward = backward = True
         if oneway in ('yes', '1', 'true') or tags.get('junction') in ('roundabout', 'circular') or hw == 'motorway':
@@ -207,7 +252,8 @@ def main():
 
     seen, places = set(), []
     for p in c.places:
-        key = (p[0].lower(), p[1], round(p[2], 3), round(p[3], 3))
+        grid = 30 if p[1] == 'road' else 100
+        key = (p[0].lower(), p[1], round(p[2] * grid), round(p[3] * grid))
         if key not in seen:
             seen.add(key)
             places.append(p)

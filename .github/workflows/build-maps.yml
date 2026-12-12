@@ -24,7 +24,7 @@ jobs:
 
       - name: Tools
         run: |
-          pip install osmium
+          pip install osmium numpy scipy shapely scikit-image pillow matplotlib
           URL=$(curl -s https://api.github.com/repos/protomaps/go-pmtiles/releases/latest \
                 | python -c "import sys,json; a=json.load(sys.stdin)['assets']; print([x['browser_download_url'] for x in a if x['name'].endswith('Linux_x86_64.tar.gz')][0])")
           curl -fsSL "$URL" | tar xz -C /usr/local/bin pmtiles
@@ -35,6 +35,9 @@ jobs:
           curl -fL --retry 3 -o lesotho.osm.pbf https://download.geofabrik.de/africa/lesotho-latest.osm.pbf
           # build roads + places only (the drawn map is extracted in the next step)
           MILOG_SKIP_PMTILES=1 python tools/build_lesotho_data.py lesotho.osm.pbf out
+
+      - name: Highlands area from elevation (1,800 m line at the foot of the mountains)
+        run: python tools/highlands_from_elevation.py lesotho.osm.pbf
 
       - name: Drawn map (Protomaps basemap, latest daily build)
         run: |
@@ -58,6 +61,7 @@ jobs:
           size = os.path.getsize('out/lesotho.pmtiles')
           print(f'roads: {n} points, {e} segments, {s} names; places: {len(p)}; map: {size/1e6:.1f} MB')
           assert n > 10000 and len(p) > 500 and size > 1_000_000
+          h = json.load(open('out/lesotho_highlands.json')); print('highlands points:', len(h['points'])); assert len(h['points']) >= 20
           PY
 
       - name: Publish map files
@@ -71,3 +75,5 @@ jobs:
             out/lesotho.pmtiles
             out/lesotho_roads.bin
             out/lesotho_places.json
+            out/lesotho_highlands.json
+            out/lesotho_highlands.png

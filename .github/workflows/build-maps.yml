@@ -1,0 +1,73 @@
+# Builds MiLog's offline map pack for Lesotho and publishes it as public
+# downloads under the "maps" release. Runs on every push, by hand, and monthly.
+name: Build Lesotho map pack
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 2 * *'   # 2nd of every month, fresh roads
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Tools
+        run: |
+          pip install osmium
+          URL=$(curl -s https://api.github.com/repos/protomaps/go-pmtiles/releases/latest \
+                | python -c "import sys,json; a=json.load(sys.stdin)['assets']; print([x['browser_download_url'] for x in a if x['name'].endswith('Linux_x86_64.tar.gz')][0])")
+          curl -fsSL "$URL" | tar xz -C /usr/local/bin pmtiles
+          pmtiles version || true
+
+      - name: Roads and places (OpenStreetMap via Geofabrik)
+        run: |
+          curl -fL --retry 3 -o lesotho.osm.pbf https://download.geofabrik.de/africa/lesotho-latest.osm.pbf
+          # build roads + places only (the drawn map is extracted in the next step)
+          PATH=/usr/bin:/bin python tools/build_lesotho_data.py lesotho.osm.pbf out
+
+      - name: Drawn map (Protomaps basemap, latest daily build)
+        run: |
+          for i in $(seq 0 20); do
+            D=$(date -u -d "-$i day" +%Y%m%d)
+            if curl -sfI "https://build.protomaps.com/$D.pmtiles" >/dev/null; then BUILD=$D; break; fi
+          done
+          echo "Using Protomaps build $BUILD"
+          pmtiles extract "https://build.protomaps.com/$BUILD.pmtiles" out/lesotho.pmtiles \
+            --bbox=27.0,-30.7,29.5,-28.5 --maxzoom=15
+          ls -la out
+
+      - name: Check files
+        run: |
+          python - <<'PY'
+          import json, struct, os
+          b = open('out/lesotho_roads.bin','rb').read()
+          assert b[:4] == b'MLRG', 'bad road file'
+          ver, n, e, s = struct.unpack_from('<IIII', b, 4)
+          p = json.load(open('out/lesotho_places.json'))
+          size = os.path.getsize('out/lesotho.pmtiles')
+          print(f'roads: {n} points, {e} segments, {s} names; places: {len(p)}; map: {size/1e6:.1f} MB')
+          assert n > 10000 and len(p) > 500 and size > 1_000_000
+          PY
+
+      - name: Publish map files
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: maps
+          name: Lesotho offline map pack
+          body: "Map data (c) OpenStreetMap contributors, ODbL. Drawn map: Protomaps basemap. Rebuilt monthly."
+          make_latest: true
+          files: |
+            out/lesotho.pmtiles
+            out/lesotho_roads.bin
+            out/lesotho_places.json

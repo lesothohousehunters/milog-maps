@@ -34,7 +34,7 @@ jobs:
         run: |
           curl -fL --retry 3 -o lesotho.osm.pbf https://download.geofabrik.de/africa/lesotho-latest.osm.pbf
           # build roads + places only (the drawn map is extracted in the next step)
-          PATH=/usr/bin:/bin python tools/build_lesotho_data.py lesotho.osm.pbf out
+          MILOG_SKIP_PMTILES=1 python tools/build_lesotho_data.py lesotho.osm.pbf out
 
       - name: Drawn map (Protomaps basemap, latest daily build)
         run: |

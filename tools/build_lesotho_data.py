@@ -215,7 +215,7 @@ def main():
         json.dump(places, f, ensure_ascii=False, separators=(',', ':'))
     print(f'Places: {len(places):,}')
 
-    pm = shutil.which('pmtiles')
+    pm = None if os.environ.get('MILOG_SKIP_PMTILES') else shutil.which('pmtiles')
     target = os.path.join(out, 'lesotho.pmtiles')
     if pm:
         w, s_, e_, n_ = LESOTHO_BBOX

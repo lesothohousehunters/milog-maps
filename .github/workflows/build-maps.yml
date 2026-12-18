@@ -77,3 +77,4 @@ jobs:
             out/lesotho_places.json
             out/lesotho_highlands.json
             out/lesotho_highlands.png
+            out/lesotho_border.json

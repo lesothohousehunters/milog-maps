@@ -191,7 +191,22 @@ def largest_component(nodes, edges):
     return keep, [e for e in edges if e[0] in keep and e[1] in keep]
 
 
-def write_graph(path, coords, edges):
+def outside_nodes(lats, lngs, shape):
+    """Indices of road points outside the country (the parts of roads that
+    cross the border). The app joins neighbouring countries' maps there."""
+    import numpy as np
+    import shapely
+    inside = shapely.contains_xy(shape, np.asarray(lngs, dtype=float), np.asarray(lats, dtype=float))
+    return [int(i) for i in np.nonzero(~inside)[0]]
+
+
+def write_trailer(f, border):
+    """Version 2: after the names, u32 count + u32[count] road points outside the country."""
+    f.write(struct.pack('<I', len(border)))
+    f.write(struct.pack(f'<{len(border)}I', *border))
+
+
+def write_graph(path, coords, edges, border_shape=None):
     nodes = sorted({e[0] for e in edges} | {e[1] for e in edges})
     nodes_set, edges = largest_component(nodes, edges)
     nodes = sorted(nodes_set)
@@ -212,9 +227,13 @@ def write_graph(path, coords, edges):
             ni = name_idx[nm]
         adj[ia].append((ib, length, cls, ni))
     n, e = len(nodes), sum(len(v) for v in adj.values())
+    border = None
+    if border_shape is not None:
+        border = outside_nodes([coords[o][0] for o in nodes], [coords[o][1] for o in nodes], border_shape)
+        print(f'Road points outside the country (joins to neighbouring maps): {len(border):,}')
     with open(path, 'wb') as f:
         f.write(b'MLRG')
-        f.write(struct.pack('<IIII', 1, n, e, len(names)))
+        f.write(struct.pack('<IIII', 1 if border is None else 2, n, e, len(names)))
         f.write(struct.pack(f'<{n}i', *[round(coords[o][0] * 1e6) for o in nodes]))
         f.write(struct.pack(f'<{n}i', *[round(coords[o][1] * 1e6) for o in nodes]))
         offs, acc = [], 0
@@ -232,6 +251,8 @@ def write_graph(path, coords, edges):
             b = nm.encode('utf-8')[:65535]
             f.write(struct.pack('<H', len(b)))
             f.write(b)
+        if border is not None:
+            write_trailer(f, border)
     return n, e, len(names)
 
 
@@ -247,7 +268,11 @@ def main():
     c = Collector()
     c.apply_file(src, locations=True)
 
-    n, e, s = write_graph(os.path.join(out, 'lesotho_roads.bin'), c.coords, c.edges)
+    shape = None
+    if os.environ.get('MILOG_BORDER_POLY'):
+        from poly import read_poly
+        shape = read_poly(os.environ['MILOG_BORDER_POLY'])
+    n, e, s = write_graph(os.path.join(out, 'lesotho_roads.bin'), c.coords, c.edges, border_shape=shape)
     print(f'Roads: {n:,} points, {e:,} road segments, {s:,} road names')
 
     seen, places = set(), []

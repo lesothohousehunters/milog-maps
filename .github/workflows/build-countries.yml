@@ -1,0 +1,81 @@
+# Builds MiLog's optional offline map packs for the countries around Lesotho
+# and publishes them as public downloads under the "maps" release.
+# By hand, and monthly (fresh roads).
+name: Build neighbouring country map packs
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 4 3 * *'   # 3rd of every month
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { region: south-africa, code: za, streets: '' }
+          - { region: botswana,     code: bw, streets: '--streets' }
+          - { region: namibia,      code: na, streets: '--streets' }
+          - { region: swaziland,    code: sz, streets: '--streets' }
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Tools
+        run: |
+          pip install osmium numpy shapely
+          gh release download -R protomaps/go-pmtiles --pattern '*Linux_x86_64.tar.gz' -O pmtiles.tgz
+          tar xzf pmtiles.tgz -C /usr/local/bin pmtiles
+          pmtiles version || true
+
+      - name: OpenStreetMap data (Geofabrik)
+        run: |
+          curl -fL --retry 3 -o c.osm.pbf https://download.geofabrik.de/africa/${{ matrix.region }}-latest.osm.pbf
+          curl -fL --retry 3 -o c.poly https://download.geofabrik.de/africa/${{ matrix.region }}.poly
+          ls -la
+
+      - name: Roads and places
+        run: python tools/build_country_data.py c.osm.pbf c.poly ${{ matrix.code }} out ${{ matrix.streets }}
+
+      - name: Drawn map (Protomaps basemap, latest daily build, zoom 14)
+        run: |
+          python -c "import json,sys; sys.path.insert(0,'tools'); from poly import read_poly, to_geojson; json.dump(to_geojson(read_poly('c.poly')), open('c.geojson','w'))"
+          for i in $(seq 0 20); do
+            D=$(date -u -d "-$i day" +%Y%m%d)
+            if curl -sfI "https://build.protomaps.com/$D.pmtiles" >/dev/null; then BUILD=$D; break; fi
+          done
+          echo "Using Protomaps build $BUILD"
+          pmtiles extract "https://build.protomaps.com/$BUILD.pmtiles" out/${{ matrix.code }}.pmtiles \
+            --region=c.geojson --maxzoom=14
+          ls -la out
+
+      - name: Check files
+        run: |
+          python - <<'PY'
+          import json, struct, os
+          code = '${{ matrix.code }}'
+          b = open(f'out/{code}_roads.bin', 'rb').read()
+          assert b[:4] == b'MLRG', 'bad road file'
+          ver, n, e, s = struct.unpack_from('<IIII', b, 4)
+          p = json.load(open(f'out/{code}_places.json'))
+          size = os.path.getsize(f'out/{code}.pmtiles')
+          print(f'version {ver}; roads: {n} points, {e} segments, {s} names; places: {len(p)}; map: {size/1e6:.1f} MB')
+          assert ver == 2 and n > 5000 and len(p) > 100 and size > 1_000_000
+          PY
+
+      - name: Publish
+        run: |
+          gh release upload maps out/${{ matrix.code }}.pmtiles out/${{ matrix.code }}_roads.bin \
+            out/${{ matrix.code }}_places.json --clobber -R ${{ github.repository }}

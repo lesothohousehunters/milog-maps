@@ -33,8 +33,10 @@ jobs:
       - name: Roads and places (OpenStreetMap via Geofabrik)
         run: |
           curl -fL --retry 3 -o lesotho.osm.pbf https://download.geofabrik.de/africa/lesotho-latest.osm.pbf
-          # build roads + places only (the drawn map is extracted in the next step)
-          MILOG_SKIP_PMTILES=1 python tools/build_lesotho_data.py lesotho.osm.pbf out
+          curl -fL --retry 3 -o lesotho.poly https://download.geofabrik.de/africa/lesotho.poly
+          # build roads + places only (the drawn map is extracted in the next step);
+          # the border lets the app join the road network to neighbouring country maps
+          MILOG_SKIP_PMTILES=1 MILOG_BORDER_POLY=lesotho.poly python tools/build_lesotho_data.py lesotho.osm.pbf out
 
       - name: Highlands area from elevation (1,800 m line at the foot of the mountains)
         run: python tools/highlands_from_elevation.py lesotho.osm.pbf
@@ -57,6 +59,7 @@ jobs:
           b = open('out/lesotho_roads.bin','rb').read()
           assert b[:4] == b'MLRG', 'bad road file'
           ver, n, e, s = struct.unpack_from('<IIII', b, 4)
+          assert ver == 2, 'road file has no border points'
           p = json.load(open('out/lesotho_places.json'))
           size = os.path.getsize('out/lesotho.pmtiles')
           print(f'roads: {n} points, {e} segments, {s} names; places: {len(p)}; map: {size/1e6:.1f} MB')

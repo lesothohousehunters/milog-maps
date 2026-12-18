@@ -137,20 +137,19 @@ def main():
     json.dump({'threshold_m': THRESHOLD_M, 'source': 'AWS Terrain Tiles z%d; OSM border' % Z,
                'points': pts}, open('out/lesotho_highlands.json', 'w'), separators=(',', ':'))
 
-    # ---- Lesotho border for the app's "Outside Lesotho" zone: about 300 m
+    # ---- Lesotho border for the app's "Outside Lesotho" zone: about 400 m
     # outside the real border (GPS error at border posts), simplified so the
     # simplification never cuts inside the real border.
-    outer = b.geom.buffer(0.003)
+    outer = b.geom.buffer(0.004)
     if isinstance(outer, MultiPolygon):
         outer = max(outer.geoms, key=lambda g: g.area)
-    btol = 0.0005
+    btol = 0.002  # smaller than the 0.004 buffer, so the line stays outside the real border
     bsimple = Polygon(outer.exterior).simplify(btol, preserve_topology=True)
-    while len(bsimple.exterior.coords) > 400:
-        btol *= 1.3
-        bsimple = Polygon(outer.exterior).simplify(btol, preserve_topology=True)
-    inner_ok = bsimple.buffer(0).contains(b.geom.buffer(-0.0005))
+    inner_ok = bsimple.buffer(0).contains(b.geom)
+    if not inner_ok:
+        sys.exit('simplified border cuts inside Lesotho')
     bpts = [[round(y, 5), round(x, 5)] for x, y in list(bsimple.exterior.coords)[:-1]]
-    json.dump({'source': 'OpenStreetMap Lesotho border, +300 m, simplified',
+    json.dump({'source': 'OpenStreetMap Lesotho border, +400 m, simplified',
                'points': bpts}, open('out/lesotho_border.json', 'w'))
     print('border points:', len(bpts), 'tolerance:', round(btol, 5), 'covers real border:', inner_ok)
 

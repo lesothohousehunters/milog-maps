@@ -1,0 +1,52 @@
+# One-off: measure country extracts and map sizes for the neighbour map packs.
+name: Measure neighbour countries
+on: workflow_dispatch
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        country: [south-africa, botswana, namibia, swaziland]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Tools
+        run: |
+          pip install osmium shapely
+          URL=$(curl -s https://api.github.com/repos/protomaps/go-pmtiles/releases/latest \
+                | python -c "import sys,json; a=json.load(sys.stdin)['assets']; print([x['browser_download_url'] for x in a if x['name'].endswith('Linux_x86_64.tar.gz')][0])")
+          curl -fsSL "$URL" | tar xz -C /usr/local/bin pmtiles
+      - name: Download
+        run: |
+          curl -fL --retry 3 -o c.osm.pbf https://download.geofabrik.de/africa/${{ matrix.country }}-latest.osm.pbf
+          curl -fL --retry 3 -o c.poly https://download.geofabrik.de/africa/${{ matrix.country }}.poly
+          ls -la
+      - name: Roads and places
+        run: python tools/measure_countries.py c.osm.pbf
+      - name: Map sizes (dry run)
+        run: |
+          python - <<'PY'
+          import json
+          rings, cur = [], None
+          for line in open('c.poly'):
+              s = line.strip()
+              if not s: continue
+              if s == 'END':
+                  if cur is not None: rings.append(cur); cur = None
+                  continue
+              p = s.split()
+              if len(p) == 2:
+                  try:
+                      x, y = float(p[0]), float(p[1]); cur = (cur or []) + [[x, y]]; continue
+                  except ValueError: pass
+              if cur is None: cur = []
+          polys = [[r] for r in rings if len(r) > 3]
+          json.dump({'type': 'MultiPolygon', 'coordinates': polys}, open('c.geojson', 'w'))
+          print('rings', len(rings))
+          PY
+          for i in $(seq 0 20); do D=$(date -u -d "-$i day" +%Y%m%d); if curl -sfI "https://build.protomaps.com/$D.pmtiles" >/dev/null; then BUILD=$D; break; fi; done
+          for z in 12 13 14 15; do
+            echo "== maxzoom $z"; pmtiles extract "https://build.protomaps.com/$BUILD.pmtiles" out_$z.pmtiles --region=c.geojson --maxzoom=$z --dry-run 2>&1 | tail -3
+          done
